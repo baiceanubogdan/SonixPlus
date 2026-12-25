@@ -1,0 +1,199 @@
+﻿diff --git a/sonix-player/src/gui/shell/gui.c b/sonix-player/src/gui/shell/gui.c
+index 644fae2..d5fd69b 100644
+--- a/sonix-player/src/gui/shell/gui.c
++++ b/sonix-player/src/gui/shell/gui.c
+@@ -35,6 +35,7 @@
+ #include "src/gui/library/libraryscan.h"
+ #include "src/gui/wireless/dlna.h"
+ #include "src/gui/wireless/sonixlink.h"
++#include "src/gui/wireless/sonixweb.h"
+ #include "src/gui/gearboy/gearboypage.h"
+ #include "src/gui/gearboy/gearboysettings.h"
+ #include "src/gui/flappybird/flappybird.h"
+@@ -628,6 +629,7 @@ void gui_init(gui_config_t *cfg) {
+ 	airplay_screen = lv_obj_create(NULL);
+ 	dlna_screen = lv_obj_create(NULL);
+ 	sonixlink_screen = lv_obj_create(NULL);
++	sonixweb_screen = lv_obj_create(NULL);
+ 	morepage_screen = lv_obj_create(NULL);
+ 	filespage_screen = lv_obj_create(NULL);
+ 	textview_screen = lv_obj_create(NULL);
+@@ -666,6 +668,7 @@ void gui_init(gui_config_t *cfg) {
+ 	airplay_page_init(cfg);		 // likewise
+ 	dlna_page_init(cfg);		 // likewise: its "no Wi-Fi" row points there too
+ 	sonixlink_page_init(cfg);	 // likewise
++	sonixweb_page_init(cfg);
+ 	airpodspage_init(cfg);		 // before btaudio: its AirPods row points at this page
+ 	btaudio_init(cfg);			 // before btsettings: its gear points at this page
+ 	btreceiverpage_init(cfg);	 // likewise, for the button beside the gear
+@@ -762,7 +765,7 @@ void gui_init(gui_config_t *cfg) {
+ 		wifisettings_screen,
+ 		btsettings_screen, btaudio_screen,	 airpodspage_screen, airplay_screen,   streaming_screen,
+ 		radiopage_screen,  radiolist_screen, radiosearch_screen,
+-		dlna_screen,	   sonixlink_screen,	 morepage_screen,	  gearboypage_screen, metronomepage_screen,
++		dlna_screen,	   sonixlink_screen,	 sonixweb_screen,	  morepage_screen,	  gearboypage_screen, metronomepage_screen,
+ 	};
+ 	for (size_t i = 0; i < sizeof(back_swipe_screens) / sizeof(back_swipe_screens[0]); i++) {
+ 		switcher_attach_back_gesture(back_swipe_screens[i]);
+diff --git a/sonix-player/src/gui/shell/quickpanel.c b/sonix-player/src/gui/shell/quickpanel.c
+index 069fd4e..9c63769 100755
+--- a/sonix-player/src/gui/shell/quickpanel.c
++++ b/sonix-player/src/gui/shell/quickpanel.c
+@@ -17,6 +17,7 @@
+ #include "src/gui/streaming/podcastpage.h"
+ #include "src/gui/wireless/dlna.h"
+ #include "src/gui/wireless/sonixlink.h"
++#include "src/gui/wireless/sonixweb.h"
+ #include "src/gui/wireless/wifitransfer.h"
+ #include "src/gui/shell/theme.h"
+ #include "src/gui/shell/toast.h"
+@@ -49,6 +50,7 @@
+ #include "src/system/streaming/radio.h"
+ #include "src/system/remote/dlna.h"
+ #include "src/system/remote/sonixlink.h"
++#include "src/system/remote/sonixweb.h"
+ #include "src/system/net/wifi.h"
+ 
+ #define PANEL_ANIM_MS 180
+@@ -91,6 +93,7 @@ static lv_obj_t *fade_btn, *gain_btn;
+ static lv_obj_t *airplay_btn;
+ static lv_obj_t *lineout_btn;
+ static lv_obj_t *sonixlink_btn;
++static lv_obj_t *sonixweb_btn;
+ static lv_obj_t *peq_btn;
+ static lv_obj_t *dlna_btn;
+ static lv_obj_t *sleep_music_btn;
+@@ -132,6 +135,7 @@ static const char *const button_key[QP_BTN_COUNT] = {
+ 	[QP_BTN_SLEEP_PODCAST] = "sleep_podcast",
+ 	[QP_BTN_WIFI_TRANSFER] = "wifi_transfer",
+ 	[QP_BTN_GAPLESS] = "gapless",
++	[QP_BTN_SONIXWEB] = "sonixweb",
+ };
+ 
+ static const char *const button_tag[QP_BTN_COUNT] = {
+@@ -151,6 +155,7 @@ static const char *const button_tag[QP_BTN_COUNT] = {
+ 	[QP_BTN_SLEEP_PODCAST] = "quickpanel_sleep_podcast",
+ 	[QP_BTN_WIFI_TRANSFER] = "wifitransfer_title",
+ 	[QP_BTN_GAPLESS] = "musicsettings_gapless_playback",
++	[QP_BTN_SONIXWEB] = "SonixWeb",
+ };
+ 
+ static uint8_t slots[QP_SLOT_COUNT];  // the grid, QP_BTN_NONE where it is empty
+@@ -1160,6 +1165,8 @@ static lv_obj_t *button_widget(quickpanel_button_t which) {
+ 		return lineout_btn;
+ 	case QP_BTN_SONIXLINK:
+ 		return sonixlink_btn;
++	case QP_BTN_SONIXWEB:
++		return sonixweb_btn;
+ 	case QP_BTN_PEQ:
+ 		return peq_btn;
+ 	case QP_BTN_DLNA:
+@@ -1374,6 +1381,8 @@ const lv_image_dsc_t *quickpanel_button_icon(quickpanel_button_t button) {
+ 		return &icon_lineout;
+ 	case QP_BTN_SONIXLINK:
+ 		return &icon_sonixlink_quick;
++	case QP_BTN_SONIXWEB:
++		return &icon_sonixweb_quick;
+ 	case QP_BTN_PEQ:
+ 		return &icon_peq_quick;
+ 	case QP_BTN_DLNA:
+@@ -1469,6 +1478,7 @@ static void refresh_audio_buttons(void) {
+ 	circle_button_set_on(fade_btn, musicsettings_fade_enabled());
+ 	circle_button_set_on(airplay_btn, airplay_get_enabled());
+ 	circle_button_set_on(sonixlink_btn, sonixlink_get_enabled());
++	circle_button_set_on(sonixweb_btn, sonixweb_get_enabled());
+ 	circle_button_set_on(dlna_btn, dlna_get_enabled());
+ 	circle_button_set_on(peq_btn, peq_get_enabled());
+ 	circle_button_set_on(sleep_music_btn, sleep_timer_armed(SLEEPTIMER_MUSIC));
+@@ -1696,6 +1706,20 @@ static void fade_clicked_cb(lv_event_t *e) {
+ // a hold opens its page, which is where the address and the port are. And the
+ // same gate as AirPlay beside it -- a server with no network to listen on is a
+ // lit circle that means nothing.
++static void sonixweb_clicked_cb(lv_event_t *e) {
++	(void)e;
++	if (long_press_consumed) {
++		long_press_consumed = false;
++		return;
++	}
++	bool want = !sonixweb_get_enabled();
++	if (want && network_needed("Connect to Wi-Fi to use SonixWeb")) {
++		return;
++	}
++	sonixweb_set_enabled(want);
++	toggled();
++}
++
+ static void sonixlink_clicked_cb(lv_event_t *e) {
+ 	(void)e;
+ 	if (long_press_consumed) {
+@@ -2103,6 +2127,10 @@ void quickpanel_init(gui_config_t *cfg) {
+ 	lv_obj_add_event_cb(sonixlink_btn, sonixlink_clicked_cb, LV_EVENT_CLICKED, NULL);
+ 	lv_obj_add_event_cb(sonixlink_btn, open_page_cb, LV_EVENT_LONG_PRESSED, sonixlink_screen);
+ 
++	sonixweb_btn = make_circle_button(row, &icon_sonixweb_quick);
++	lv_obj_add_event_cb(sonixweb_btn, sonixweb_clicked_cb, LV_EVENT_CLICKED, NULL);
++	lv_obj_add_event_cb(sonixweb_btn, open_page_cb, LV_EVENT_LONG_PRESSED, sonixweb_screen);
++
+ 	peq_btn = make_circle_button(row, &icon_peq_quick);
+ 	lv_obj_add_event_cb(peq_btn, peq_clicked_cb, LV_EVENT_CLICKED, NULL);
+ 	lv_obj_add_event_cb(peq_btn, open_page_cb, LV_EVENT_LONG_PRESSED, peqpage_screen());
+diff --git a/sonix-player/src/gui/shell/quickpanel.h b/sonix-player/src/gui/shell/quickpanel.h
+index ac72b19..cd0f890 100755
+--- a/sonix-player/src/gui/shell/quickpanel.h
++++ b/sonix-player/src/gui/shell/quickpanel.h
+@@ -67,6 +67,7 @@ typedef enum {
+ 	QP_BTN_SLEEP_PODCAST,
+ 	QP_BTN_WIFI_TRANSFER,
+ 	QP_BTN_GAPLESS,
++	QP_BTN_SONIXWEB,
+ 	QP_BTN_COUNT,
+ 	QP_BTN_NONE = QP_BTN_COUNT, // an empty place in the grid
+ } quickpanel_button_t;
+diff --git a/sonix-player/src/gui/wireless/wireless.c b/sonix-player/src/gui/wireless/wireless.c
+index 34acbab..d39a496 100755
+--- a/sonix-player/src/gui/wireless/wireless.c
++++ b/sonix-player/src/gui/wireless/wireless.c
+@@ -7,6 +7,7 @@
+ #include "src/gui/wireless/dlna.h"
+ #include "src/gui/shell/gridpage.h"
+ #include "src/gui/wireless/sonixlink.h"
++#include "src/gui/wireless/sonixweb.h"
+ #include "src/gui/shell/icons.h"
+ #include "src/gui/shell/settingsrow.h"
+ #include "src/gui/wireless/wifisettings.h"
+@@ -21,6 +22,7 @@ void wireless_init(gui_config_t *cfg) {
+ 		{"airplay", &icon_menu_airplay, &airplay_screen, NULL},
+ 		{"transfer", &icon_menu_wifi_transfer, &wifitransfer_screen, NULL},
+ 		{"sonixlink", &icon_menu_sonixlink, &sonixlink_screen, NULL},
++		{"SonixWeb", &icon_menu_sonixweb, &sonixweb_screen, NULL},
+ 		{"dlna", &icon_menu_dlna, &dlna_screen, NULL},
+ 	};
+ 
+diff --git a/sonix-player/src/main.c b/sonix-player/src/main.c
+index 305a412..f479456 100755
+--- a/sonix-player/src/main.c
++++ b/sonix-player/src/main.c
+@@ -47,6 +47,7 @@
+ #include "src/system/gearboy/gbdb.h"
+ #include "src/system/gearboy/gearboy.h"
+ #include "src/system/remote/sonixlink.h"
++#include "src/system/remote/sonixweb.h"
+ #include "src/system/core/panel.h"
+ #include "src/system/streaming/qobuzcache.h"
+ #include "src/system/streaming/podcastcache.h"
+@@ -2149,6 +2150,7 @@ int main(int argc, char **argv) {
+ 		library_open(db_path);
+ 		// The same file the app downloads: one index, served as it is.
+ 		sonixlink_set_db_path(db_path);
++		sonixweb_set_db_path(db_path);
+ 
+ 		// The thumbnails the player has already made for its own lists: the app
+ 		// downloads that same file rather than having a second one built for it.
+@@ -2214,6 +2216,7 @@ int main(int argc, char **argv) {
+ 	// Its worker starts here but stays idle: no socket is opened until the
+ 	// switch is on, which the same config read decides.
+ 	sonixlink_init();
++	sonixweb_init();
+ 
+ 	// The sleep timers, as they were left. Before the interface: the music,
+ 	// audiobook and podcast pages read their switch and their wheels while
