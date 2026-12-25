@@ -12,6 +12,20 @@ browser over local Wi-Fi, with **no companion app required**.
 
 ---
 
+## Screenshots
+
+### On HiBy R1
+| Wireless menu (`SonixWeb` tile) | SonixWeb page (live QR code & URLs) |
+|---|---|
+| <img src="assets/screenshots/r1-wireless-menu.png" width="240" alt="Wireless menu with SonixWeb tile" /> | <img src="assets/screenshots/r1-sonixweb-qr.png" width="240" alt="SonixWeb page with QR code" /> |
+
+### Browser Player (Web UI)
+| Tracks view | Formats filter tab | Lyrics modal |
+|---|---|---|
+| <img src="assets/screenshots/web-tracks.png" width="280" alt="SonixWeb Tracks view" /> | <img src="assets/screenshots/web-formats.png" width="280" alt="SonixWeb Formats tab" /> | <img src="assets/screenshots/web-lyrics.png" width="280" alt="SonixWeb Lyrics modal" /> |
+
+---
+
 ## Downloads & What's Included
 
 All prebuilt files are available on the **[v1.0.0 Release](https://github.com/baiceanubogdan/sonixweb/releases/tag/v1.0.0)**:
