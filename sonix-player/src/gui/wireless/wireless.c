@@ -7,6 +7,7 @@
 #include "src/gui/wireless/dlna.h"
 #include "src/gui/shell/gridpage.h"
 #include "src/gui/wireless/sonixlink.h"
+#include "src/gui/wireless/sonixweb.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/wireless/wifisettings.h"
@@ -21,6 +22,7 @@ void wireless_init(gui_config_t *cfg) {
 		{"airplay", &icon_menu_airplay, &airplay_screen, NULL},
 		{"transfer", &icon_menu_wifi_transfer, &wifitransfer_screen, NULL},
 		{"sonixlink", &icon_menu_sonixlink, &sonixlink_screen, NULL},
+		{"SonixWeb", &icon_menu_sonixweb, &sonixweb_screen, NULL},
 		{"dlna", &icon_menu_dlna, &dlna_screen, NULL},
 	};
 
