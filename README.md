@@ -24,7 +24,7 @@ All prebuilt files are available on the **[v1.0.0 Release](https://github.com/ba
 
 > [!WARNING]
 > **`r1.upt` is for HiBy R1 ONLY.** Never flash it on a HiBy R3 Pro II — the recovery updater does not check which device it is given.
-> - Flashing `r1.upt` **reset device settings** during testing (music on the microSD card is untouched). Use **Option 1 (`sonix_player` via SD dev boot)** if you want to keep your existing settings intact.
+> - Verified on HiBy R1: `r1.upt` preserves device settings (repacked with Unix `LF` line endings across all init/Wi-Fi scripts). If you repack firmware from a Windows checkout yourself, strip CRLF from **all** scripts (not only `*.sh`), especially `assets/R1/etc/init.d/S21mount_ubifs` and `assets/R1/usr/bin/wlbt-wifi`.
 > - `r1.upt` does **not** bundle `streaming-keys.bin`, so Tidal, Qobuz, Podcasts, and Last.fm are disabled in this custom dev image.
 
 ---
