@@ -150,7 +150,7 @@ index ac72b19..cd0f890 100755
  	QP_BTN_NONE = QP_BTN_COUNT, // an empty place in the grid
  } quickpanel_button_t;
 diff --git a/sonix-player/src/gui/wireless/wireless.c b/sonix-player/src/gui/wireless/wireless.c
-index 34acbab..d39a496 100755
+index 34acbab..c1b626b 100755
 --- a/sonix-player/src/gui/wireless/wireless.c
 +++ b/sonix-player/src/gui/wireless/wireless.c
 @@ -7,6 +7,7 @@
@@ -161,7 +161,7 @@ index 34acbab..d39a496 100755
  #include "src/gui/shell/icons.h"
  #include "src/gui/shell/settingsrow.h"
  #include "src/gui/wireless/wifisettings.h"
-@@ -21,6 +22,7 @@ void wireless_init(gui_config_t *cfg) {
+@@ -21,13 +22,15 @@ void wireless_init(gui_config_t *cfg) {
  		{"airplay", &icon_menu_airplay, &airplay_screen, NULL},
  		{"transfer", &icon_menu_wifi_transfer, &wifitransfer_screen, NULL},
  		{"sonixlink", &icon_menu_sonixlink, &sonixlink_screen, NULL},
@@ -169,6 +169,15 @@ index 34acbab..d39a496 100755
  		{"dlna", &icon_menu_dlna, &dlna_screen, NULL},
  	};
  
+ 	// Two columns and three rows' worth of tile, like the Music section, so a
+ 	// tile here is exactly the size of a tile there. Six entries fill the grid
+ 	// exactly.
+-	gridpage_build(wireless_screen, cfg, entries, (int)(sizeof(entries) / sizeof(entries[0])), 2, 3, true);
++	lv_obj_t *grid = gridpage_build(wireless_screen, cfg, entries, (int)(sizeof(entries) / sizeof(entries[0])), 2, 3, true);
++	gridpage_set_scrolling(grid);
+ 
+ 	settingsrow_title(wireless_screen, cfg, "wireless");
+ }
 diff --git a/sonix-player/src/main.c b/sonix-player/src/main.c
 index 305a412..f479456 100755
 --- a/sonix-player/src/main.c
