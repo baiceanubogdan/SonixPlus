@@ -26,9 +26,9 @@ Custom feature builds for **Sonix Player** (**HiBy R1** — `MIPS32r2`, `glibc 2
 | <img src="assets/screenshots/plex-streaming-grid.png" width="160" alt="Streaming grid with plex tile" /> | <img src="assets/screenshots/plex-pin-login.png" width="160" alt="Plex PIN login" /> | <img src="assets/screenshots/plex-hub-top.png" width="160" alt="Plex Hub" /> | <img src="assets/screenshots/plex-hub-prefs.png" width="160" alt="Plex Preferences" /> | <img src="assets/screenshots/plex-album-detail.png" width="160" alt="Plex Album Detail" /> |
 
 ### SonixWeb
-| Tracks view | Formats filter tab | Lyrics modal |
-| :---: | :---: | :---: |
-| <img src="assets/screenshots/web-tracks.png" width="240" alt="SonixWeb Tracks" /> | <img src="assets/screenshots/web-formats.png" width="240" alt="SonixWeb Formats" /> | <img src="assets/screenshots/web-lyrics.png" width="240" alt="SonixWeb Lyrics" /> |
+| Wireless menu (HiBy R1) | SonixWeb QR page (HiBy R1) | Tracks view (Web) | Formats tab (Web) | Lyrics modal (Web) |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="assets/screenshots/r1-wireless-menu.png" width="160" alt="Wireless menu with SonixWeb tile" /> | <img src="assets/screenshots/r1-sonixweb-qr.png" width="160" alt="SonixWeb QR code page" /> | <img src="assets/screenshots/web-tracks.png" width="180" alt="SonixWeb Tracks" /> | <img src="assets/screenshots/web-formats.png" width="180" alt="SonixWeb Formats" /> | <img src="assets/screenshots/web-lyrics.png" width="180" alt="SonixWeb Lyrics" /> |
 
 ---
 
