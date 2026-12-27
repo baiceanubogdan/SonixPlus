@@ -3,9 +3,12 @@
 Custom feature builds for **Sonix Player** (**HiBy R1** — `MIPS32r2`, `glibc 2.22` ABI verified), bundling **SonixWeb** and **Plex Music** into one lightweight binary (`sonix_player`) and firmware image (`r1.upt`).
 
 > [!IMPORTANT]
-> - **Tested ONLY on: HiBy R1.** Never flash `r1.upt` onto a HiBy R3 Pro II — the recovery updater does not check which device it is given.
+> **Builds available for BOTH HiBy R1 and HiBy R3 Pro II (`MIPS32r2`, `glibc 2.22` ABI verified):**
+> - **HiBy R1 (`r1.upt`):** **Tested on real hardware.**
+> - **HiBy R3 Pro II (`r3proii.upt`):** **NOT hardware-tested yet — testers welcome and feedback appreciated!**
+> - **Never flash `r1.upt` on an R3 Pro II, `r3proii.upt` on an R1, or `r3proii.upt` on a regular (non-Pro) HiBy R3 II.** The recovery updater does not check which device it is given.
 > - **Base firmware:** Sonix Player `v1.3.4` (upstream [`Tartarus6/sonix-player`](https://github.com/Tartarus6/sonix-player)).
-> - **Streaming keys:** Like upstream source builds, `r1.upt` does not bundle private `streaming-keys.bin`. **Plex Music** and **SonixWeb** work out of the box with zero keys. For **Podcasts / Last.fm** (free keys) or **Tidal / Qobuz**, place your own `streaming-keys.ini` on the microSD card and point `[streaming] keys_file` to it in `/usr/data/device_config.ini`.
+> - **Streaming keys:** Like upstream source builds, `.upt` images do not bundle private `streaming-keys.bin`. **Plex Music** and **SonixWeb** work out of the box with zero keys. For **Podcasts / Last.fm** (free keys) or **Tidal / Qobuz**, place your own `streaming-keys.ini` on the microSD card and point `[streaming] keys_file` to it in `/usr/data/device_config.ini`.
 
 ---
 
