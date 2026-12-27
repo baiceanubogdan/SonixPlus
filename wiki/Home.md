@@ -4,8 +4,9 @@ Welcome to the **Sonix Plus** documentation — detailed guides for every featur
 
 ## Pages
 
-- **[SonixWeb](SonixWeb.md)** — Standalone browser music player & HTTP audio streaming server (`http://sonixweb.local`, `Range`/206 streaming, synced lyrics, Formats filter tab, queue, favourites).
+- **[USB DAC EQ / PEQ / MSEB](USB-DAC-EQ.md)** — Graphic EQ, PEQ, and MSEB in USB DAC mode (all credits to `@CookieCaptainD`, `Tartarus6/sonix-player#141`).
 - **[Plex Music](Plex-Music.md)** — Lightweight Plex Media Server client (`Streaming → plex`, PIN auth, free account support, smart mixes/radio, offline album save, automatic server fallback, sidecars, RAM footprint).
+- **[SonixWeb](SonixWeb.md)** — Standalone browser music player & HTTP audio streaming server (`http://sonixweb.local`, `Range`/206 streaming, synced lyrics, Formats filter tab, queue, favourites).
 
 ## Build & Deployment
 
