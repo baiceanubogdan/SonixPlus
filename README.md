@@ -11,9 +11,10 @@ Custom feature builds for **Sonix Player** (**HiBy R1** — `MIPS32r2`, `glibc 2
 
 ## Included Features
 
-| Feature | Where to find it | Summary | Detailed Docs |
+| Feature | Where to find it | Summary | Credits / Docs |
 | --- | --- | --- | --- |
-| **Plex Music** | **Streaming → plex** | Lightweight Plexamp-inspired Plex Media Server client (free account, no Plex Pass needed): PIN login (`plex.tv/link`), server/library auto-fallback, *Recently Added*, *Library Radio*, *Most Played Mix*, *Genres*, *Moods*, *Offline Save*, search, favorites (★), quality badges, `.tags`/`.jpg` sidecars, and next-track prefetch. | [Wiki: Plex Music](wiki/Plex-Music.md) |
+| **USB DAC EQ / PEQ / MSEB** | **USB DAC** page (top-right buttons + toggle) | Applies Sonix's graphic EQ, PEQ, and MSEB processing (`eq_process_s32`) to PCM streams in **USB DAC mode** (`[usb] dac_dsp = true` by default; DSD skipped). Adds **Equaliser** toggle + direct **EQ** & **PEQ** buttons on the DAC page. | **All credits to [@CookieCaptainD](https://github.com/CookieCaptainD)** ([`Tartarus6/sonix-player#141`](https://github.com/Tartarus6/sonix-player/pull/141)) |
+| **Plex Music** | **Streaming → plex** | Lightweight Plexamp-inspired Plex Media Server client (free account, no Plex Pass needed): PIN login (`plex.tv/link`), server/library auto-fallback, *Recently Added*, *All Tracks (A–Z)*, *Library Radio*, *Most Played Mix*, *Genres*, *Moods*, *Offline Save*, search, favorites (★), quality badges, `.tags`/`.jpg` sidecars, and next-track prefetch. | [Wiki: Plex Music](wiki/Plex-Music.md) |
 | **SonixWeb** | **Wireless → SonixWeb** (or Control Centre) | Self-hosted browser music player & HTTP audio streamer (`Range`/`206`), dedicated `Formats` filter tab, synced LRC lyrics, queue, favourites, live QR code, and `sonixweb.local` mDNS. | [Wiki: SonixWeb](wiki/SonixWeb.md) |
 
 ---
