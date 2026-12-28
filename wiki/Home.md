@@ -1,4 +1,4 @@
-# SonixPlus Wiki
+﻿# SonixPlus Wiki
 
 Welcome to the **SonixPlus** documentation hub for **HiBy R1** and **HiBy R3 Pro II** (`MIPS32r2`, `glibc 2.22`).
 
@@ -14,7 +14,7 @@ Welcome to the **SonixPlus** documentation hub for **HiBy R1** and **HiBy R3 Pro
 ### Ready for Testing (Untested / Testers Welcome)
 6. [Jellyfin, Offline Downloads, Audiobookshelf & Tailscale](Media-Servers-and-Tailscale.md) — Ported from [`thwonp/sonix-plorp`](https://github.com/thwonp/sonix-plorp) with full attribution.
 
-## Current Release: `v1.4.0`
+## Current Release: `v1.4.1`
 - **`r1.upt`** — HiBy R1 (tested on hardware)
 - **`r3proii.upt`** — HiBy R3 Pro II *(untested — feedback welcome!)*
 - **`sonix_player`** — Shared binary (`check-abi: no symbol beyond glibc 2.22.`)

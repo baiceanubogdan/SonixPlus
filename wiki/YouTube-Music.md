@@ -1,4 +1,4 @@
-# YouTube Music (`Streaming → YT Music`)
+﻿# YouTube Music (`Streaming → YT Music`)
 
 Native, ultra-lightweight **YouTube Music** integration for **SONIX Player** on **HiBy R1** (and **HiBy R3 Pro II**, untested on R3 Pro II hardware) — **100% free**, no paid APIs, no bloat.
 
@@ -25,7 +25,7 @@ Play your personalized **Quick Picks**, **Liked Music**, **Playlists**, **Search
 
 ## What to Download & Quick Start
 
-From **[Release `v1.4.0`](https://github.com/baiceanubogdan/SonixPlus/releases/tag/v1.4.0)**:
+From **[Release `v1.4.1`](https://github.com/baiceanubogdan/SonixPlus/releases/tag/v1.4.1)**:
 
 | File | Where it goes | Purpose |
 |---|---|---|
