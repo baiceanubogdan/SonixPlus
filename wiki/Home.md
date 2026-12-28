@@ -1,15 +1,19 @@
-# Sonix Plus Wiki
+# SonixPlus Wiki
 
-Welcome to the **Sonix Plus** documentation — detailed guides for every feature bundled into this custom **Sonix Player** build for **HiBy R1**.
+Welcome to the **SonixPlus** documentation hub for **HiBy R1** and **HiBy R3 Pro II** (`MIPS32r2`, `glibc 2.22`).
 
 ## Pages
 
-- **[Fix USB DAC Timings & EBUSY](USB-DAC-Fix.md)** — Fixes missed Windows USB DAC enumeration & `13500000.otg_new: Device or resource busy` (`Tartarus6/sonix-player#249`, verified on HiBy R1).
-- **[USB DAC EQ / PEQ / MSEB](USB-DAC-EQ.md)** — Graphic EQ, PEQ, and MSEB in USB DAC mode (all credits to `@CookieCaptainD`, `Tartarus6/sonix-player#141`).
-- **[Plex Music](Plex-Music.md)** — Lightweight Plex Media Server client (`Streaming → plex`, PIN auth, free account support, smart mixes/radio, offline album save, automatic server fallback, sidecars, RAM footprint).
-- **[SonixWeb](SonixWeb.md)** — Standalone browser music player & HTTP audio streaming server (`http://sonixweb.local`, `Range`/206 streaming, synced lyrics, Formats filter tab, queue, favourites).
+### Tested on HiBy R1
+1. [USB DAC Fix (`#249`)](USB-DAC-Fix.md) — Fixing `EBUSY` (`13500000.otg_new`) and Windows enumeration timings.
+2. [USB DAC EQ / PEQ / MSEB (`#141`)](USB-DAC-EQ.md) — DSP processing in USB DAC mode (credited to `@CookieCaptainD`).
+3. [Plex Music (`#248`)](Plex-Music.md) — Free PIN login, Plex Gold Hub, direct `Change Library`, pagination, async prepare, and bidirectional SD card ↔ Plex switching fix.
+4. [SonixWeb](SonixWeb.md) — Built-in Wi-Fi web player & file manager.
 
-## Build & Deployment
+### Ready for Testing (Untested / Testers Welcome)
+5. [Jellyfin, Offline Downloads, Audiobookshelf & Tailscale](Media-Servers-and-Tailscale.md) — Ported from [`thwonp/sonix-plorp`](https://github.com/thwonp/sonix-plorp) with full attribution.
 
-- Both features are compiled together into a single `MIPS32r2` binary (`sonix_player`, `glibc 2.22` ABI verified) and packed into `r1.upt` with Unix `LF` scripts so device settings are preserved on update.
-- Individual features are kept isolated in their own modules so they can be submitted cleanly as separate Pull Requests to [`Tartarus6/sonix-player`](https://github.com/Tartarus6/sonix-player).
+## Current Release: `v1.3.0`
+- **`r1.upt`** — HiBy R1 (tested on hardware)
+- **`r3proii.upt`** — HiBy R3 Pro II *(untested — feedback welcome!)*
+- **`sonix_player`** — Shared binary (`check-abi: no symbol beyond glibc 2.22.`)
