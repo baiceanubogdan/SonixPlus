@@ -162,6 +162,7 @@ typedef enum {
 
 static pthread_mutex_t job_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool job_busy;
+static unsigned int job_gen;
 static ytm_job_kind_t job_kind;
 static char job_arg[192];
 static int job_index;
@@ -560,8 +561,18 @@ static void track_play_cb(lv_event_t *e) {
 		toast_error("File missing from cache");
 		return;
 	}
-	if (start_job(YTM_JOB_PLAY, cur_tracks[idx].id, idx, false, &cur_tracks[idx])) {
-		toast_busy_dismissable("Buffering...");
+	pthread_mutex_lock(&job_lock);
+	bool busy = job_busy;
+	pthread_mutex_unlock(&job_lock);
+	if (busy) {
+		toast_plain("Busy, please wait");
+		return;
+	}
+	// Show spinner BEFORE spawning worker_thread so a fast failure can never
+	// race past toast_busy_end() and leave "Buffering..." stuck on screen.
+	toast_busy_dismissable("Buffering...");
+	if (!start_job(YTM_JOB_PLAY, cur_tracks[idx].id, idx, false, &cur_tracks[idx])) {
+		toast_busy_end();
 	}
 }
 
@@ -573,8 +584,16 @@ static void play_all_cb(lv_event_t *e) {
 		start_queue_playback(0, cached);
 		return;
 	}
-	if (start_job(YTM_JOB_PLAY, cur_tracks[0].id, 0, false, &cur_tracks[0])) {
-		toast_busy_dismissable("Buffering...");
+	pthread_mutex_lock(&job_lock);
+	bool busy = job_busy;
+	pthread_mutex_unlock(&job_lock);
+	if (busy) {
+		toast_plain("Busy, please wait");
+		return;
+	}
+	toast_busy_dismissable("Buffering...");
+	if (!start_job(YTM_JOB_PLAY, cur_tracks[0].id, 0, false, &cur_tracks[0])) {
+		toast_busy_end();
 	}
 }
 
@@ -1146,6 +1165,7 @@ static bool start_job(ytm_job_kind_t kind, const char *arg, int idx, bool bflag,
 		return false;
 	}
 	job_busy = true;
+	job_gen++;
 	job_kind = kind;
 	snprintf(job_arg, sizeof(job_arg), "%s", arg ? arg : "");
 	job_index = idx;
@@ -1189,8 +1209,13 @@ static void cancel_ytm_background(void) {
 }
 
 static void show_buffering_ui(void *arg) {
-	(void)arg;
-	toast_busy_dismissable("Buffering...");
+	unsigned int want_gen = (unsigned int)(uintptr_t)arg;
+	pthread_mutex_lock(&job_lock);
+	bool still_running = job_busy && job_gen == want_gen;
+	pthread_mutex_unlock(&job_lock);
+	if (still_running) {
+		toast_busy_dismissable("Buffering...");
+	}
 }
 
 bool ytmpage_prepare_track(const char *path) {
@@ -1238,13 +1263,22 @@ bool ytmpage_prepare_track(const char *path) {
 		return false;
 	}
 	// Non-blocking: fetch on worker thread so the GUI never freezes!
-	// Post the LVGL spinner through gui_post() only after start_job() succeeds,
-	// because prepare callbacks may be invoked from non-GUI threads.
+	// Post the LVGL spinner with job_gen so a fast worker completion can never
+	// leave "Buffering..." stuck on screen.
 	pthread_mutex_lock(&job_lock);
-	job_is_prepare = true;
+	bool busy = job_busy;
+	if (!busy) {
+		job_is_prepare = true;
+	}
 	pthread_mutex_unlock(&job_lock);
+	if (busy) {
+		return false;
+	}
 	if (start_job(YTM_JOB_PLAY, snap.id, found_idx, false, &snap)) {
-		gui_post(show_buffering_ui, NULL);
+		pthread_mutex_lock(&job_lock);
+		unsigned int g = job_gen;
+		pthread_mutex_unlock(&job_lock);
+		gui_post(show_buffering_ui, (void *)(uintptr_t)g);
 	} else {
 		pthread_mutex_lock(&job_lock);
 		job_is_prepare = false;
