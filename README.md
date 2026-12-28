@@ -6,6 +6,11 @@
 > **HiBy R1:** Tested and verified daily on hardware (`r1.upt` & `sonix_player`).
 > **HiBy R3 Pro II:** Built from official `r3proii_original.upt` (`r3proii.upt` & shared `sonix_player`) — **UNTESTED on physical R3 Pro II hardware (testers welcome!).**
 
+> [!TIP]
+> **Everything you need for setup is in the Wiki!**
+> Start here for **downloads, step-by-step hosting (Android Termux / Windows / Docker / HTTPS), `browser.json` & `oauth.json` setup, resource usage, architecture, and troubleshooting**:
+> **[Read the Wiki → YouTube Music Setup Guide](wiki/YouTube-Music.md)** · **[All Wiki Pages](wiki/Home.md)**
+
 ---
 
 ## What's New in `v1.4.0` — YouTube Music!
