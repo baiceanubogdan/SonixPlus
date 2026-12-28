@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+logs/
+*.pid
+.bridge_token
+oauth.json
+oauth_client.json
+browser.json
+cookies.txt
+*.log
