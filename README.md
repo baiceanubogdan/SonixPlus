@@ -5,6 +5,8 @@
 > [!IMPORTANT]
 > **HiBy R1:** Tested and verified daily on hardware (`r1.upt` & `sonix_player`).
 > **HiBy R3 Pro II:** Built from official `r3proii_original.upt` (`r3proii.upt` & shared `sonix_player`) — **UNTESTED on physical R3 Pro II hardware (testers welcome!).**
+>
+> **R3 Pro II Hardware Validation Checklist:** boot from SD dev boot or `r3proii.upt` · display/touch & volume wheel · SD card playback · Bluetooth/Wi-Fi · USB DAC EQ/PEQ · YouTube Music (`Quick Picks`, `Radio`, `Offline Cache`, `Like`).
 
 > [!TIP]
 > **Everything you need for setup is in the Wiki!**
@@ -13,7 +15,7 @@
 
 ---
 
-## What's New in `v1.4.1` — YouTube Music!
+## What's New in `v1.4.2` — YouTube Music!
 
 Stream your personal **YouTube Music** recommendations, **Quick Picks**, **Liked Music**, **Playlists**, **Search**, **Endless Radio**, and **Offline Cache** right on your HiBy R1 using a tiny, free, self-hosted companion bridge (`sonix-ytm-bridge`) running on your **Android phone (Termux)**, **Windows PC**, or **Docker/Linux**.
 
@@ -46,13 +48,13 @@ Ported from **[@thwonp/sonix-plorp](https://github.com/thwonp/sonix-plorp)** (wi
 | **Offline Downloads (`msrvdl`)** | Background download queue saving Jellyfin & Plex music into `<SD>/Music/<Jellyfin\|Plex>/...` with `.tags` and `cover.jpg`. | [Wiki](wiki/Media-Servers-and-Tailscale.md) |
 | **Audiobookshelf** | Live browsing, downloads to `<SD>/Audiobooks`, two-way progress sync (`abs_sync.tsv`), and dual LAN/Tailnet addresses. | [Wiki](wiki/Media-Servers-and-Tailscale.md) |
 | **Tailscale** | Userspace networking + HTTP `CONNECT` proxy tunnel (`Wireless → Tailscale`) for remote access to Plex, Jellyfin, and Audiobookshelf. Downloads `tailscaled` (~18 MB) only when enabled. | [Wiki](wiki/Media-Servers-and-Tailscale.md) |
-| **HiBy R3 Pro II Firmware** | `r3proii.upt` packed from official `r3proii_original.upt` — awaiting physical device confirmation. | [Release v1.4.1](https://github.com/baiceanubogdan/SonixPlus/releases/tag/v1.4.1) |
+| **HiBy R3 Pro II Firmware** | `r3proii.upt` packed from official `r3proii_original.upt` — awaiting physical device confirmation. | [Release v1.4.2](https://github.com/baiceanubogdan/SonixPlus/releases/tag/v1.4.2) |
 
 ---
 
 ## Quick Start — What to Download
 
-Download from **[Latest Release (`v1.4.1`)](https://github.com/baiceanubogdan/SonixPlus/releases/latest)**:
+Download from **[Latest Release (`v1.4.2`)](https://github.com/baiceanubogdan/SonixPlus/releases/latest)**:
 
 | File | Needed for | Notes |
 |---|---|---|

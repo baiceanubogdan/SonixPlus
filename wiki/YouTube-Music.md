@@ -2,7 +2,7 @@
 
 Native, ultra-lightweight **YouTube Music** integration for **SONIX Player** on **HiBy R1** (and **HiBy R3 Pro II**, untested on R3 Pro II hardware) — **100% free**, no paid APIs, no bloat.
 
-Play your personalized **Quick Picks**, **Liked Music**, **Playlists**, **Search**, **Endless Radio** (auto-extending mix with zero repeats), and **Offline Cache** (`Sync Daily Mix`) directly from your HiBy R1 using a tiny companion bridge (`sonix-ytm-bridge`, v1.1.1) running on your **Android phone (Termux)**, **Windows PC**, or **Docker/Linux**.
+Play your personalized **Quick Picks**, **Liked Music**, **Playlists**, **Search**, **Endless Radio** (auto-extending mix with zero repeats), and **Offline Cache** (`Sync Daily Mix`) directly from your HiBy R1 using a tiny companion bridge (`sonix-ytm-bridge`, v1.1.2) running on your **Android phone (Termux)**, **Windows PC**, or **Docker/Linux**.
 
 ---
 
@@ -25,7 +25,7 @@ Play your personalized **Quick Picks**, **Liked Music**, **Playlists**, **Search
 
 ## What to Download & Quick Start
 
-From **[Release `v1.4.1`](https://github.com/baiceanubogdan/SonixPlus/releases/tag/v1.4.1)**:
+From **[Release `v1.4.2`](https://github.com/baiceanubogdan/SonixPlus/releases/tag/v1.4.2)**:
 
 | File | Where it goes | Purpose |
 |---|---|---|
@@ -192,7 +192,7 @@ Google rotates session cookies (`__Secure-1PSIDTS`, `__Secure-3PSIDTS`, `SIDCC`)
 
 ### Method 2 — `oauth.json` (Auto-Refreshing Token via Google Cloud)
 
-`bridge.py` v1.1.1+ also supports `ytmusicapi >= 1.9` OAuth with `OAuthCredentials` auto-refresh (and takes priority over `browser.json` if present):
+`bridge.py` v1.1.2+ also supports `ytmusicapi >= 1.9` OAuth with `OAuthCredentials` auto-refresh (and takes priority over `browser.json` if present):
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and enable **YouTube Data API v3**.
 2. Configure **OAuth consent screen / Audience** (`External`, add your Gmail under **Test users**).
@@ -232,7 +232,7 @@ HiBy R1 (64 MB RAM, MIPS32r2, glibc 2.22)
   └── sonix_player (ytm.c + ytmcache.c + ytmpage.c + ytm_icon.c)
         │  HTTP/1.1 + Bearer / ?token= (or HTTPS via tls.c)
         ▼
-sonix-ytm-bridge v1.1.1 (Termux / PC / Docker — <30 MB RAM idle)
+sonix-ytm-bridge v1.1.2 (Termux / PC / Docker — <30 MB RAM idle)
   ├── ytmusicapi  → /home, /playlists, /playlist, /radio, /search, /rate
   ├── yt-dlp      → fetches audio stream (avoids raw googlevideo 403)
   ├── ffmpeg      → lossless remux (-c:a copy) to faststart M4A / Ogg Opus
@@ -291,12 +291,18 @@ Documenting every real issue we encountered during end-to-end PC + HiBy R1 testi
 | 12 | **`JSONDecodeError` with pasted `browser.json`** | `content-encoding: gzip` / `accept-encoding: br, zstd` headers confused `requests` decoding. | Documented stripping those headers + `content-length` and HTTP/2 pseudo-headers. |
 | 13 | **`TLS error: wrong version number` on HiBy R1** | Users typed `https://192.168.1.x:8765` for a plain local HTTP bridge. | IP-only input: auto-prepends `http://` and appends `:8765`, plus 1-tap Saved IP / Hotspot `.43.1` chips. |
 | 14 | **`Cannot bind netlink socket` on Termux** | Android 11+ blocks `ip -4 addr` inside Termux. | Switched `start_termux.sh` and `install_shortcuts.sh` to `ifconfig` with fallback. |
+| 15 | **Concurrent `yt-dlp` downloads & mid-stream cache eviction** | `/stream` had no global download cap (only `ffmpeg` was limited), `_audio_key_lock()` called `.clear()` while threads held locks, and LRU eviction unlinked files still being streamed. | Added global `BoundedSemaphore` (`max_downloads=2`, returns HTTP `503` when saturated), refcounted `_audio_key_lock()`, active-stream lease/refcounting (`acquire_audio_file` / `release_audio_file`), `bestaudio/best` retry fallback, and `403` backoff + stderr logging in `bridge.py`. |
+| 16 | **Radio's first songs failed immediately** | `get_radio()` did not filter live streams, `isAvailable: False`, or `> 20 min` mixes that `yt-dlp` rejects via `match_filter`. | Added `_is_unplayable_track()` filtering in `get_radio()`. |
+| 17 | **Playback stopped dead when next track failed to pre-download** | `ytmpage_prepare_track()` returned `true` for cached tracks **without** calling `schedule_next_prefetch()` or `maybe_extend_radio()`, `prefetch_thread()` stopped on the first failure, and `job_done_ui()` aborted on `from_prep` errors. | Re-armed prefetch/radio-extend on cached tracks, made `prefetch_thread()` walk ahead up to 6 tracks in background while playing, and added auto-skip up to 10 consecutive tracks (`YTM_MAX_AUTO_SKIP`) on `from_prep` and `radio_mode`. |
+| 18 | **Endless Radio stalled at the end of queue** | `radio_extend_thread()` gave up when `exclude` drained all results, and hitting the last track didn't auto-play the refreshed batch. | Added one retry without `exclude` on empty/failed extension plus `radio_play_when_ready` so reaching the end refreshes Radio and automatically plays the first new track (cleared when leaving YTM/going offline). |
+| 19 | **`ytmcache_owns()` prefix check & `dl_abandon` unlocked read** | `ytmcache_owns()` only checked the string prefix (allowing `../` traversal), `dl_abandon` was read without `dl_lock` before `fetch_thumb`, and `dl_wait_idle_locked(2500)` timed out too early on slow stops. | Added `.` / `..` segment rejection + `realpath()` validation in `ytmcache_owns()`, locked the `dl_abandon` read under `dl_lock`, and bumped `dl_wait_idle_locked` to `5000 ms`. |
+| 20 | **SD card & non-Plex tracks stuck / pressing another song did nothing** | `plexpage_prepare_track()` returned `false` (instead of `true`) when `!plexcache_owns(path)`, aborting `load_and_play_at()` in `device_state.c` for every non-Plex song! Also `PREPARE_CB_MAX` (4) and `ABANDON_MAX` (4) in upstream `v1.3.4` silently dropped the 5th+ callbacks. | Fixed `plexpage_prepare_track()` to return `true` for non-Plex paths (matching Qobuz/Tidal/Podcast/YTM) and bumped `PREPARE_CB_MAX` & `ABANDON_MAX` from `4` to `8`. |
 
 ---
 
 ## Verification & Tests
 
-- **Python suite (`test_bridge.py`):** **`14/14` passed (`1.79s`)** — covers `/health`, Bearer & `?token=`, rate limiting (`429`), expired auth → `401` (not `502`), live-stream filtering & `ATV` priority, `OAuthCredentials` loading & zero-churn auto-refresh, `Range` `206`/`416`/`HEAD`, `ETag`/`304`, aborted transfers, invalid ID rejection, and `px` clamping.
+- **Python suite (`test_bridge.py`):** **`18/18` passed (`2.27s`)** — covers `/health`, Bearer & `?token=`, rate limiting (`429`), expired auth → `401` (not `502`), live-stream filtering & `ATV` priority, Radio unplayable/live/long-track filtering, download concurrency limit (`503`), active-stream cache eviction refcounting, `_audio_key_lock` refcounting, `OAuthCredentials` loading & zero-churn auto-refresh (mocked when `ytmusicapi` is absent), `Range` `206`/`416`/`HEAD`, `ETag`/`304`, aborted transfers, invalid ID rejection, and `px` clamping.
 - **Live end-to-end checks:** verified `get_home()`, `get_playlists()` (4 playlists), `get_playlist_tracks('LM')` (200 liked tracks), `yt-dlp` live rejection (`1.75s`), `ffprobe` + SONIX `mp4_open()` on remuxed AAC-LC `44.1 kHz` stereo (`13,926` frames), and lossless Ogg/Opus `48 kHz` stereo.
 - **Windows watchdog live test:** killed child `bridge.py` → auto-restarted cleanly, `401`/`200` auth verified, log rotation & zero orphan processes on `stop_bridge.ps1`.
 - **C target build:** `make target -j8` (`MIPS32r2`) — **0 errors, 0 warnings** on YTM modules, **`check-abi: no symbol beyond glibc 2.22.`**.

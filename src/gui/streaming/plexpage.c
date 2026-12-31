@@ -617,7 +617,7 @@ static void start_job(const job_t *j) {
 
 bool plexpage_prepare_track(const char *path) {
 	if (!plexcache_owns(path)) {
-		return false;
+		return true; // not a Plex track
 	}
 	char id[PLEX_ID_MAX];
 	if (!plexcache_id_from_path(path, id, sizeof(id))) {

@@ -40,6 +40,11 @@ VERSION = "1.1.2"
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,32}$")
 BROWSE_ID_RE = re.compile(r"^[A-Za-z0-9_=-]{2,128}$")
 RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
+MAX_TRACK_DURATION_SECS = 1200
+
+
+class DownloadBusyError(RuntimeError):
+    """Raised when the global yt-dlp download limit is saturated."""
 
 _AUTH_ERR_MARKERS = (
     "sign in",
@@ -70,6 +75,18 @@ def _is_likely_live_home_item(section_title: str, entry: Dict[str, Any]) -> bool
         return False
     if entry.get("isLive") is True or str(entry.get("duration") or "").upper() == "LIVE":
         return True
+    return False
+
+
+def _is_unplayable_track(entry: Dict[str, Any], max_duration: int = 0) -> bool:
+    if entry.get("isAvailable") is False:
+        return True
+    if entry.get("isLive") is True or str(entry.get("duration") or "").upper() == "LIVE":
+        return True
+    if max_duration > 0:
+        dur = _parse_duration_sec(entry.get("duration_seconds") or entry.get("duration") or entry.get("length"))
+        if dur > max_duration:
+            return True
     return False
 
 try:
@@ -368,6 +385,9 @@ class BridgeState:
         oauth_client_file: str = "",
         oauth_client_id: str = "",
         oauth_client_secret: str = "",
+        max_downloads: int = 2,
+        download_wait_secs: float = 10.0,
+        audio_cache_max: int = 4,
     ) -> None:
         self.auth_file = auth_file
         self.cookies_file = cookies_file
@@ -379,6 +399,12 @@ class BridgeState:
         self.started_at = time.time()
         self.ffmpeg_path = self._probe_ffmpeg()
         self.ffmpeg_sem = threading.BoundedSemaphore(2)  # cap concurrent ffmpeg resizes
+        self.max_downloads = max(1, int(max_downloads))
+        self.download_wait_secs = max(0.0, float(download_wait_secs))
+        self.download_sem = threading.BoundedSemaphore(self.max_downloads)
+        self._dl_count_lock = threading.Lock()
+        self.active_download_count = 0
+        self.peak_download_count = 0
         self._thumb_inflight_lock = threading.Lock()
         self._thumb_inflight: Dict[str, threading.Lock] = {}
         self.active_ffmpeg_count = 0
@@ -387,10 +413,12 @@ class BridgeState:
         self.stream_cache = StreamUrlCache()
         self.thumb_cache = ThumbCache()
         self._audio_dir = tempfile.mkdtemp(prefix="sonix_ytm_audio_")
+        self._audio_cache_max = max(1, int(audio_cache_max))
         self._audio_cache_lock = threading.Lock()
         self._audio_cache: "collections.OrderedDict[str, Tuple[str, str, str]]" = collections.OrderedDict()
+        self._audio_in_use: Dict[str, int] = {}
         self._audio_inflight_lock = threading.Lock()
-        self._audio_inflight: Dict[str, threading.Lock] = {}
+        self._audio_inflight: Dict[str, List[Any]] = {}
         self.rate_ok = RateLimiter(max_hits=120, window_secs=10.0)
         self.rate_auth_fail = RateLimiter(max_hits=20, window_secs=10.0)
         self._auth_mtime: float = 0.0
@@ -651,6 +679,8 @@ class BridgeState:
                     continue
                 if _is_likely_live_home_item(title, entry):
                     continue
+                if _is_unplayable_track(entry, max_duration=MAX_TRACK_DURATION_SECS):
+                    continue
                 t = _norm_track(entry)
                 if t:
                     sec_items.append(t)
@@ -727,6 +757,8 @@ class BridgeState:
         normed: List[Dict[str, Any]] = []
         for r in raw_tracks:
             if isinstance(r, dict):
+                if _is_unplayable_track(r, max_duration=MAX_TRACK_DURATION_SECS):
+                    continue
                 t = _norm_track(r)
                 if t:
                     normed.append(t)
@@ -759,6 +791,8 @@ class BridgeState:
         normed: List[Dict[str, Any]] = []
         for r in data.get("tracks") or []:
             if isinstance(r, dict):
+                if _is_unplayable_track(r, max_duration=MAX_TRACK_DURATION_SECS):
+                    continue
                 t = _norm_track(r)
                 if t and t["id"] not in excl:
                     normed.append(t)
@@ -790,6 +824,8 @@ class BridgeState:
             if not isinstance(r, dict):
                 continue
             if search_type == "songs":
+                if _is_unplayable_track(r, max_duration=MAX_TRACK_DURATION_SECS):
+                    continue
                 t = _norm_track(r)
                 if t:
                     items.append(t)
@@ -824,78 +860,100 @@ class BridgeState:
         if not self.authenticated:
             raise PermissionError("authentication required to rate tracks")
         ytm = self.ytm()
-        with self._ytm_lock:
-            ytm.rate_song(video_id, "LIKE" if like else "INDIFFERENT")
+        if ytm is None:
+            raise RuntimeError("ytmusicapi unavailable")
+        try:
+            with self._ytm_lock:
+                ytm.rate_song(video_id, "LIKE" if like else "INDIFFERENT")
+        except Exception as exc:
+            if _is_auth_error(exc):
+                raise self._mark_auth_expired(exc) from exc
+            raise
         return {"ok": True, "id": video_id, "liked": bool(like)}
 
     def _audio_key_lock(self, key: str) -> threading.Lock:
         with self._audio_inflight_lock:
-            lk = self._audio_inflight.get(key)
-            if lk is None:
-                lk = threading.Lock()
-                if len(self._audio_inflight) > 64:
-                    self._audio_inflight.clear()
-                self._audio_inflight[key] = lk
-            return lk
+            entry = self._audio_inflight.get(key)
+            if entry is None:
+                entry = [threading.Lock(), 0]
+                self._audio_inflight[key] = entry
+            entry[1] += 1
+            return entry[0]
 
-    def get_audio_file(self, video_id: str, fmt: str = "auto") -> Tuple[str, str, str]:
-        """Downloads via yt-dlp (avoids 403) and remuxes losslessly to standard
-        non-fragmented faststart M4A (no moof atoms!) or Ogg/Opus for SONIX."""
-        if not VIDEO_ID_RE.match(video_id):
-            raise ValueError("invalid video id")
-        want_opus = fmt == "opus" and bool(self.ffmpeg_path)
-        key = f"{video_id}:{'ogg' if want_opus else 'm4a'}"
+    def _release_audio_key_lock(self, key: str) -> None:
+        with self._audio_inflight_lock:
+            entry = self._audio_inflight.get(key)
+            if entry is not None:
+                entry[1] -= 1
+                if entry[1] <= 0:
+                    self._audio_inflight.pop(key, None)
 
+    def _evict_audio_cache_locked(self) -> None:
+        """Evict oldest unreferenced audio cache entries above _audio_cache_max."""
+        if len(self._audio_cache) <= self._audio_cache_max:
+            return
+        to_remove: List[str] = []
+        for k in self._audio_cache:
+            if len(self._audio_cache) - len(to_remove) <= self._audio_cache_max:
+                break
+            if self._audio_in_use.get(k, 0) <= 0:
+                to_remove.append(k)
+        for k in to_remove:
+            old = self._audio_cache.pop(k, None)
+            if old and os.path.isfile(old[0]):
+                try:
+                    os.unlink(old[0])
+                except OSError:
+                    pass
+
+    def release_audio_file(self, key: str) -> None:
+        """Release an active stream lease on a cached audio file and retry eviction."""
+        if not key:
+            return
         with self._audio_cache_lock:
-            hit = self._audio_cache.get(key)
-            if hit and os.path.isfile(hit[0]):
-                self._audio_cache.move_to_end(key)
-                return hit
+            cur = self._audio_in_use.get(key, 0)
+            if cur <= 1:
+                self._audio_in_use.pop(key, None)
+            else:
+                self._audio_in_use[key] = cur - 1
+            self._evict_audio_cache_locked()
 
-        with self._audio_key_lock(key):
-            with self._audio_cache_lock:
-                hit = self._audio_cache.get(key)
-                if hit and os.path.isfile(hit[0]):
-                    self._audio_cache.move_to_end(key)
-                    return hit
+    def _download_audio_ytdlp(self, video_id: str, raw_path: str, selector: str, fallback_selector: str) -> None:
+        if yt_dlp is None:
+            raise RuntimeError("yt-dlp is not installed on bridge host")
+        if not self.download_sem.acquire(timeout=self.download_wait_secs):
+            raise DownloadBusyError("bridge download queue is busy, retry shortly")
 
-            raw_ext = "webm" if want_opus else "m4a"
-            out_ext = "ogg" if want_opus else "m4a"
-            out_mime = "audio/ogg" if want_opus else "audio/mp4"
-            raw_path = os.path.join(self._audio_dir, f"{video_id}.raw.{raw_ext}")
-            final_path = os.path.join(self._audio_dir, f"{video_id}.{out_ext}")
-            selector = (
-                "251/bestaudio[ext=webm]/140/bestaudio"
-                if want_opus
-                else "140/bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio"
-            )
+        with self._dl_count_lock:
+            self.active_download_count += 1
+            if self.active_download_count > self.peak_download_count:
+                self.peak_download_count = self.active_download_count
+
+        try:
             url = f"https://music.youtube.com/watch?v={video_id}"
-
-            # Prefer in-process yt_dlp.YoutubeDL (avoids spawning a second Python
-            # interpreter on every song — 2x-5x faster & saves ~40 MB RAM on Termux!).
-            # Retry once on transient 403/network glitches; fail fast on live/private.
             last_err = ""
             ok = False
-            if yt_dlp is None:
-                raise RuntimeError("yt-dlp is not installed on bridge host")
-            opts: Dict[str, Any] = {
-                "quiet": True,
-                "no_warnings": True,
-                "noprogress": True,
-                "noplaylist": True,
-                "format": selector,
-                "outtmpl": raw_path,
-                "overwrites": True,
-                "socket_timeout": 12,
-                "retries": 2,
-                "fragment_retries": 2,
-                "concurrent_fragment_downloads": 1,
-                "match_filter": yt_dlp.utils.match_filter_func("!is_live & duration <= 1200"),
-            }
-            if self.cookies_file and os.path.isfile(self.cookies_file):
-                opts["cookiefile"] = self.cookies_file
+            selectors = (selector, fallback_selector)
 
-            for _attempt in range(2):
+            for attempt in range(2):
+                opts: Dict[str, Any] = {
+                    "quiet": True,
+                    "no_warnings": True,
+                    "noprogress": True,
+                    "noplaylist": True,
+                    "format": selectors[attempt],
+                    "outtmpl": raw_path,
+                    "overwrites": True,
+                    "socket_timeout": 12,
+                    "retries": 2,
+                    "fragment_retries": 2,
+                    "concurrent_fragment_downloads": 1,
+                    "match_filter": yt_dlp.utils.match_filter_func(
+                        f"!is_live & duration <= {MAX_TRACK_DURATION_SECS}"
+                    ),
+                }
+                if self.cookies_file and os.path.isfile(self.cookies_file):
+                    opts["cookiefile"] = self.cookies_file
                 try:
                     with yt_dlp.YoutubeDL(opts) as ydl:
                         rc = ydl.download([url])
@@ -909,6 +967,9 @@ class BridgeState:
                     raise
                 except Exception as exc:
                     last_err = str(exc).strip()[:180]
+                sys.stderr.write(
+                    f"[sonix-ytm-bridge] download attempt {attempt + 1}/2 failed for {video_id}: {last_err}\n"
+                )
                 for tmp in (raw_path, raw_path + ".part"):
                     if os.path.exists(tmp):
                         try:
@@ -920,52 +981,97 @@ class BridgeState:
                     raise ValueError("Live streams and tracks over 20 min are not supported")
                 if any(m in err_l for m in ("private video", "video unavailable", "sign in to confirm")):
                     break
-                time.sleep(0.3)
+                time.sleep(0.6 if "403" in err_l else 0.3)
 
             if not ok:
                 raise RuntimeError(last_err or "yt-dlp failed to fetch audio")
+        finally:
+            with self._dl_count_lock:
+                self.active_download_count -= 1
+            self.download_sem.release()
 
-            # Lossless remux fMP4 -> standard faststart M4A (or WebM -> Ogg) with 0% re-encoding.
-            if self.ffmpeg_path:
-                with self.ffmpeg_sem:
-                    if want_opus:
-                        fcmd = [
-                            self.ffmpeg_path, "-y", "-loglevel", "error",
-                            "-i", raw_path, "-vn", "-c:a", "copy", "-f", "ogg", final_path,
-                        ]
-                    else:
-                        fcmd = [
-                            self.ffmpeg_path, "-y", "-loglevel", "error",
-                            "-i", raw_path, "-vn", "-c:a", "copy",
-                            "-movflags", "+faststart", "-f", "ipod", final_path,
-                        ]
-                    fr = subprocess.run(fcmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=20, check=False)
-                if fr.returncode == 0 and os.path.isfile(final_path) and os.path.getsize(final_path) > 1024:
-                    try:
-                        os.unlink(raw_path)
-                    except OSError:
-                        pass
-                else:
-                    ferr = fr.stderr.decode("utf-8", "replace").strip()[:180]
-                    sys.stderr.write(f"[sonix-ytm-bridge] WARNING: ffmpeg remux failed for {video_id}: {ferr}\n")
-                    # Fall back to raw file if remux failed.
-                    os.replace(raw_path, final_path)
-            else:
-                os.replace(raw_path, final_path)
+    def acquire_audio_file(self, video_id: str, fmt: str = "auto") -> Tuple[str, str, str, str]:
+        """Returns (path, mime, ext, cache_key) with an active-stream lease so
+        eviction cannot delete the file until release_audio_file(cache_key) runs."""
+        if not VIDEO_ID_RE.match(video_id):
+            raise ValueError("invalid video id")
+        want_opus = fmt == "opus" and bool(self.ffmpeg_path)
+        key = f"{video_id}:{'ogg' if want_opus else 'm4a'}"
 
-            entry = (final_path, out_mime, out_ext)
-            with self._audio_cache_lock:
-                self._audio_cache[key] = entry
+        with self._audio_cache_lock:
+            hit = self._audio_cache.get(key)
+            if hit and os.path.isfile(hit[0]):
                 self._audio_cache.move_to_end(key)
-                # Keep at most 4 files (~15 MB) so phone/PC temp storage never grows.
-                while len(self._audio_cache) > 4:
-                    _, old = self._audio_cache.popitem(last=False)
-                    try:
-                        if os.path.isfile(old[0]):
-                            os.unlink(old[0])
-                    except OSError:
-                        pass
-            return entry
+                self._audio_in_use[key] = self._audio_in_use.get(key, 0) + 1
+                return hit[0], hit[1], hit[2], key
+
+        key_lock = self._audio_key_lock(key)
+        try:
+            with key_lock:
+                with self._audio_cache_lock:
+                    hit = self._audio_cache.get(key)
+                    if hit and os.path.isfile(hit[0]):
+                        self._audio_cache.move_to_end(key)
+                        self._audio_in_use[key] = self._audio_in_use.get(key, 0) + 1
+                        return hit[0], hit[1], hit[2], key
+
+                raw_ext = "webm" if want_opus else "m4a"
+                out_ext = "ogg" if want_opus else "m4a"
+                out_mime = "audio/ogg" if want_opus else "audio/mp4"
+                raw_path = os.path.join(self._audio_dir, f"{video_id}.raw.{raw_ext}")
+                final_path = os.path.join(self._audio_dir, f"{video_id}.{out_ext}")
+                selector = (
+                    "251/bestaudio[ext=webm]/140/bestaudio"
+                    if want_opus
+                    else "140/bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio"
+                )
+                fallback_selector = "bestaudio/best"
+
+                self._download_audio_ytdlp(video_id, raw_path, selector, fallback_selector)
+
+                # Lossless remux fMP4 -> standard faststart M4A (or WebM -> Ogg) with 0% re-encoding.
+                if self.ffmpeg_path:
+                    with self.ffmpeg_sem:
+                        if want_opus:
+                            fcmd = [
+                                self.ffmpeg_path, "-y", "-loglevel", "error",
+                                "-i", raw_path, "-vn", "-c:a", "copy", "-f", "ogg", final_path,
+                            ]
+                        else:
+                            fcmd = [
+                                self.ffmpeg_path, "-y", "-loglevel", "error",
+                                "-i", raw_path, "-vn", "-c:a", "copy",
+                                "-movflags", "+faststart", "-f", "ipod", final_path,
+                            ]
+                        fr = subprocess.run(fcmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=20, check=False)
+                    if fr.returncode == 0 and os.path.isfile(final_path) and os.path.getsize(final_path) > 1024:
+                        try:
+                            os.unlink(raw_path)
+                        except OSError:
+                            pass
+                    else:
+                        ferr = fr.stderr.decode("utf-8", "replace").strip()[:180]
+                        sys.stderr.write(f"[sonix-ytm-bridge] WARNING: ffmpeg remux failed for {video_id}: {ferr}\n")
+                        # Fall back to raw file if remux failed.
+                        os.replace(raw_path, final_path)
+                else:
+                    os.replace(raw_path, final_path)
+
+                entry = (final_path, out_mime, out_ext)
+                with self._audio_cache_lock:
+                    self._audio_cache[key] = entry
+                    self._audio_cache.move_to_end(key)
+                    self._audio_in_use[key] = self._audio_in_use.get(key, 0) + 1
+                    self._evict_audio_cache_locked()
+                return entry[0], entry[1], entry[2], key
+        finally:
+            self._release_audio_key_lock(key)
+
+    def get_audio_file(self, video_id: str, fmt: str = "auto") -> Tuple[str, str, str]:
+        """Backwards-compatible wrapper that returns (path, mime, ext) without holding a stream lease."""
+        fpath, mime, ext, key = self.acquire_audio_file(video_id, fmt=fmt)
+        self.release_audio_file(key)
+        return fpath, mime, ext
 
     def resolve_stream(self, video_id: str, fmt: str = "auto") -> Dict[str, Any]:
         if not VIDEO_ID_RE.match(video_id):
@@ -1143,6 +1249,9 @@ def make_handler(state: BridgeState):
                     return
 
                 self._send_json(404, {"ok": False, "error": "not found"})
+            except DownloadBusyError as exc:
+                sys.stderr.write(f"[sonix-ytm-bridge] 503 {path}: {str(exc)[:140]}\n")
+                self._send_json(503, {"ok": False, "error": str(exc)})
             except PermissionError as exc:
                 sys.stderr.write(f"[sonix-ytm-bridge] 401 {path}: {str(exc)[:140]}\n")
                 self._send_json(401, {"ok": False, "error": str(exc)})
@@ -1175,6 +1284,9 @@ def make_handler(state: BridgeState):
                     self._send_json(200, state.set_like(vid, liked))
                     return
                 self._send_json(404, {"ok": False, "error": "not found"})
+            except DownloadBusyError as exc:
+                sys.stderr.write(f"[sonix-ytm-bridge] 503 {path}: {str(exc)[:140]}\n")
+                self._send_json(503, {"ok": False, "error": str(exc)})
             except PermissionError as exc:
                 sys.stderr.write(f"[sonix-ytm-bridge] 401 {path}: {str(exc)[:140]}\n")
                 self._send_json(401, {"ok": False, "error": str(exc)})
@@ -1266,55 +1378,58 @@ def make_handler(state: BridgeState):
                     self._safe_write(_MOCK_WAV)
                 return
 
-            fpath, ctype, ext = state.get_audio_file(vid, fmt=fmt)
-            total = os.path.getsize(fpath)
-            rhdr = self.headers.get("Range", "")
-            if rhdr:
-                rng = _parse_range_header(rhdr, total)
-                if rng is None:
-                    self.send_response(416)
-                    self.send_header("Content-Range", f"bytes */{total}")
+            fpath, ctype, ext, cache_key = state.acquire_audio_file(vid, fmt=fmt)
+            try:
+                total = os.path.getsize(fpath)
+                rhdr = self.headers.get("Range", "")
+                if rhdr:
+                    rng = _parse_range_header(rhdr, total)
+                    if rng is None:
+                        self.send_response(416)
+                        self.send_header("Content-Range", f"bytes */{total}")
+                        self.send_header("Connection", "close")
+                        self.end_headers()
+                        return
+                    start, end = rng
+                    length = end - start + 1
+                    self.send_response(206)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+                    self.send_header("Content-Length", str(length))
+                    self.send_header("X-Sonix-Ext", ext)
                     self.send_header("Connection", "close")
                     self.end_headers()
+                    if not head_only:
+                        with open(fpath, "rb") as af:
+                            af.seek(start)
+                            left = length
+                            while left > 0:
+                                chunk = af.read(min(32768, left))
+                                if not chunk:
+                                    break
+                                if not self._safe_write(chunk):
+                                    break
+                                left -= len(chunk)
                     return
-                start, end = rng
-                length = end - start + 1
-                self.send_response(206)
+
+                self.send_response(200)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Accept-Ranges", "bytes")
-                self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
-                self.send_header("Content-Length", str(length))
+                self.send_header("Content-Length", str(total))
                 self.send_header("X-Sonix-Ext", ext)
                 self.send_header("Connection", "close")
                 self.end_headers()
                 if not head_only:
                     with open(fpath, "rb") as af:
-                        af.seek(start)
-                        left = length
-                        while left > 0:
-                            chunk = af.read(min(32768, left))
+                        while True:
+                            chunk = af.read(32768)
                             if not chunk:
                                 break
                             if not self._safe_write(chunk):
                                 break
-                            left -= len(chunk)
-                return
-
-            self.send_response(200)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Length", str(total))
-            self.send_header("X-Sonix-Ext", ext)
-            self.send_header("Connection", "close")
-            self.end_headers()
-            if not head_only:
-                with open(fpath, "rb") as af:
-                    while True:
-                        chunk = af.read(32768)
-                        if not chunk:
-                            break
-                        if not self._safe_write(chunk):
-                            break
+            finally:
+                state.release_audio_file(cache_key)
 
     return Handler
 

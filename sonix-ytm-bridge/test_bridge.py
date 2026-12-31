@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Comprehensive automated verification suite for SonixBridge-YTM v1.1."""
+"""Comprehensive automated verification suite for SonixBridge-YTM v1.1.2."""
 
 import http.client
 import json
@@ -9,6 +9,8 @@ import urllib.error
 import urllib.request
 
 import bridge
+
+_NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class BridgeTestCase(unittest.TestCase):
@@ -31,7 +33,7 @@ class BridgeTestCase(unittest.TestCase):
         if extra_headers:
             headers.update(extra_headers)
         req = urllib.request.Request(self.base + path, headers=headers)
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with _NO_PROXY_OPENER.open(req, timeout=5) as resp:
             return resp.status, dict(resp.headers), resp.read()
 
     def _head(self, path: str, auth: bool = True):
@@ -50,7 +52,7 @@ class BridgeTestCase(unittest.TestCase):
             headers["Authorization"] = "Bearer secret123"
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(self.base + path, data=data, headers=headers, method="POST")
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with _NO_PROXY_OPENER.open(req, timeout=5) as resp:
             return resp.status, json.loads(resp.read().decode("utf-8"))
 
     def test_health_open_and_metadata(self) -> None:
@@ -172,7 +174,7 @@ class BridgeTestCase(unittest.TestCase):
             codes = []
             for _ in range(25):
                 try:
-                    urllib.request.urlopen(f"http://127.0.0.1:{p}/home", timeout=3)
+                    _NO_PROXY_OPENER.open(f"http://127.0.0.1:{p}/home", timeout=3)
                 except urllib.error.HTTPError as e:
                     codes.append(e.code)
             self.assertIn(401, codes)
@@ -223,12 +225,12 @@ class BridgeTestCase(unittest.TestCase):
                 headers={"Authorization": "Bearer tok"},
             )
             with self.assertRaises(urllib.error.HTTPError) as ctx:
-                urllib.request.urlopen(req, timeout=3)
+                _NO_PROXY_OPENER.open(req, timeout=3)
             self.assertEqual(ctx.exception.code, 401)
             self.assertFalse(st.authenticated)
 
             # /health must now accurately report auth=False
-            with urllib.request.urlopen(f"http://127.0.0.1:{p}/health", timeout=3) as resp:
+            with _NO_PROXY_OPENER.open(f"http://127.0.0.1:{p}/health", timeout=3) as resp:
                 h = json.loads(resp.read().decode("utf-8"))
                 self.assertFalse(h["auth"])
                 self.assertIn("session expired", h["auth_error"].lower())
@@ -239,7 +241,7 @@ class BridgeTestCase(unittest.TestCase):
                 headers={"Authorization": "Bearer tok"},
             )
             with self.assertRaises(urllib.error.HTTPError) as ctx2:
-                urllib.request.urlopen(req2, timeout=3)
+                _NO_PROXY_OPENER.open(req2, timeout=3)
             self.assertEqual(ctx2.exception.code, 401)
         finally:
             srv.shutdown()
@@ -303,8 +305,11 @@ class BridgeTestCase(unittest.TestCase):
             with open(oauth_path, "w", encoding="utf-8") as f:
                 json.dump(tok_data, f)
 
-            # Without oauth_client.json -> clear error, no crash.
-            st_missing = bridge.BridgeState(auth_file=oauth_path)
+            # Without oauth_client.json -> clear error, no crash (even without ytmusicapi installed).
+            with mock.patch.object(bridge, "YTMusic", return_value=object()), mock.patch.object(
+                bridge, "OAuthCredentials"
+            ):
+                st_missing = bridge.BridgeState(auth_file=oauth_path)
             self.assertFalse(st_missing.authenticated)
             self.assertIn("oauth_client.json", st_missing.auth_error)
 
@@ -339,6 +344,115 @@ class BridgeTestCase(unittest.TestCase):
                 os.utime(oauth_path, (time.time() + 20, time.time() + 20))
                 st._reload_auth_if_changed()
                 self.assertEqual(m_ytm.call_count, 2)
+
+    def test_radio_filters_unplayable_live_and_long_tracks(self) -> None:
+        class FakeRadioYTM:
+            def get_watch_playlist(self, videoId, limit=25, radio=True):
+                return {
+                    "tracks": [
+                        {"videoId": "liveTrack01", "title": "Live Radio", "isLive": True},
+                        {"videoId": "unavailTrk1", "title": "Unavailable", "isAvailable": False},
+                        {"videoId": "tooLongTrk1", "title": "2h Mix", "duration": "120:00"},
+                        {"videoId": "goodTrack01", "title": "Good Song", "duration": "3:15"},
+                    ]
+                }
+
+        st = bridge.BridgeState(mock=True)
+        st.mock = False
+        st._ytm = FakeRadioYTM()
+        res = st.get_radio("dQw4w9WgXcQ", limit=10)
+        ids = [x["id"] for x in res["items"]]
+        self.assertEqual(ids, ["goodTrack01"])
+
+    def test_audio_cache_eviction_skips_active_streams(self) -> None:
+        import os
+
+        st = bridge.BridgeState(mock=True, audio_cache_max=2)
+        p1 = os.path.join(st._audio_dir, "trk1.m4a")
+        p2 = os.path.join(st._audio_dir, "trk2.m4a")
+        p3 = os.path.join(st._audio_dir, "trk3.m4a")
+        for p in (p1, p2, p3):
+            with open(p, "wb") as f:
+                f.write(b"x" * 2048)
+
+        with st._audio_cache_lock:
+            st._audio_cache["trk1:m4a"] = (p1, "audio/mp4", "m4a")
+            st._audio_cache["trk2:m4a"] = (p2, "audio/mp4", "m4a")
+            st._audio_in_use["trk1:m4a"] = 1
+            st._audio_cache["trk3:m4a"] = (p3, "audio/mp4", "m4a")
+            st._evict_audio_cache_locked()
+
+        # trk1 is leased by an active stream so trk2 must be evicted instead!
+        self.assertTrue(os.path.isfile(p1))
+        self.assertFalse(os.path.isfile(p2))
+        self.assertTrue(os.path.isfile(p3))
+
+        # Lease trk3 too while trk4 is added -> cache exceeds max (3 > 2), so trk1
+        # cannot be evicted until its stream lease is released.
+        p4 = os.path.join(st._audio_dir, "trk4.m4a")
+        with open(p4, "wb") as f:
+            f.write(b"y" * 2048)
+        with st._audio_cache_lock:
+            st._audio_in_use["trk3:m4a"] = 1
+            st._audio_cache["trk4:m4a"] = (p4, "audio/mp4", "m4a")
+            st._audio_in_use["trk4:m4a"] = 1
+            st._evict_audio_cache_locked()
+        self.assertTrue(os.path.isfile(p1))
+
+        st.release_audio_file("trk1:m4a")
+        self.assertFalse(os.path.isfile(p1))
+
+    def test_download_concurrency_limit_returns_503(self) -> None:
+        from unittest import mock
+
+        st = bridge.BridgeState(mock=True, bearer_token="tok", max_downloads=1, download_wait_secs=0.05)
+        st.mock = False
+        st.ffmpeg_path = ""
+        entered = threading.Event()
+        release = threading.Event()
+
+        def fake_dl(vid, raw_path, sel, fb):
+            entered.set()
+            release.wait(timeout=2)
+            with open(raw_path, "wb") as f:
+                f.write(b"a" * 2048)
+
+        srv = bridge.ReuseHTTPServer(("127.0.0.1", 0), bridge.make_handler(st))
+        p = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            with mock.patch.object(st, "_download_audio_ytdlp", side_effect=bridge.DownloadBusyError("busy")):
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{p}/stream/dQw4w9WgXcQ?fmt=m4a",
+                    headers={"Authorization": "Bearer tok"},
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    _NO_PROXY_OPENER.open(req, timeout=3)
+                self.assertEqual(ctx.exception.code, 503)
+
+            # Verify semaphore actually rejects when saturated.
+            self.assertTrue(st.download_sem.acquire(timeout=0.1))
+            try:
+                with mock.patch.object(bridge, "yt_dlp", object()):
+                    with self.assertRaises(bridge.DownloadBusyError):
+                        st._download_audio_ytdlp("dQw4w9WgXcQ", "/tmp/unused.m4a", "140", "bestaudio")
+            finally:
+                st.download_sem.release()
+        finally:
+            release.set()
+            srv.shutdown()
+            srv.server_close()
+
+    def test_audio_key_lock_refcounted(self) -> None:
+        st = bridge.BridgeState(mock=True)
+        lk1 = st._audio_key_lock("abc:m4a")
+        lk2 = st._audio_key_lock("abc:m4a")
+        self.assertIs(lk1, lk2)
+        st._release_audio_key_lock("abc:m4a")
+        self.assertIn("abc:m4a", st._audio_inflight)
+        st._release_audio_key_lock("abc:m4a")
+        self.assertNotIn("abc:m4a", st._audio_inflight)
 
 
 if __name__ == "__main__":

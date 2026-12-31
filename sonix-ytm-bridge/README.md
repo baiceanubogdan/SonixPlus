@@ -1,4 +1,4 @@
-# SonixBridge-YTM (v1.1.1)
+# SonixBridge-YTM (v1.1.2)
 
 Ultra-lightweight, **100% free** YouTube Music companion bridge for **SONIX Player** (`HiBy R1` & `HiBy R3 Pro II`).
 

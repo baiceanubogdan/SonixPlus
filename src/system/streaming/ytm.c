@@ -478,7 +478,16 @@ bool ytm_set_like(const char *video_id, bool like) {
 	bool ok = http_request(url, &req, &body, &len, 4096, YTM_API_TIMEOUT, &status);
 	free(body);
 	if (!ok || status < 200 || status >= 300) {
-		set_error(status == 401 ? "Auth required to like" : "Could not update like");
+		if (status == 401) {
+			set_error("Auth required to like");
+		} else if (status > 0) {
+			char msg[96];
+			snprintf(msg, sizeof(msg), "Like failed (HTTP %d)", status);
+			set_error(msg);
+		} else {
+			const char *he = http_last_error();
+			set_error(he && he[0] ? he : "Could not reach bridge");
+		}
 		return false;
 	}
 	return true;

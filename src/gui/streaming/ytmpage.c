@@ -114,6 +114,7 @@ static int queue_track_count;
 #define YTM_RADIO_EXTEND_BATCH 15
 static bool radio_mode;
 static bool radio_extending;
+static bool radio_play_when_ready;
 static char radio_seen[YTM_RADIO_SEEN_MAX][YTM_ID_MAX];
 static int radio_seen_head;
 static int radio_seen_count;
@@ -168,7 +169,10 @@ static char job_arg[192];
 static int job_index;
 static bool job_bool_arg;
 static ytm_track_t job_track_snap;
+#define YTM_MAX_AUTO_SKIP 10
+#define YTM_PREFETCH_MAX_TRIES 6
 static bool job_is_prepare;
+static int prepare_skip_streak;
 static ytm_job_kind_t last_list_kind;
 static char last_list_arg[192];
 static int last_list_idx;
@@ -284,6 +288,7 @@ static pthread_mutex_t prefetch_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool prefetch_active;
 static unsigned int prefetch_gen;
 static ytm_track_t prefetch_target;
+static int prefetch_start_idx;
 static int prefetch_quality;
 
 static void *prefetch_thread(void *arg) {
@@ -293,14 +298,41 @@ static void *prefetch_thread(void *arg) {
 		pthread_mutex_lock(&prefetch_lock);
 		unsigned int my_gen = prefetch_gen;
 		ytm_track_t target = prefetch_target;
+		int cur_idx = prefetch_start_idx;
 		int q = prefetch_quality;
 		pthread_mutex_unlock(&prefetch_lock);
 
 		// Empty target.id means cancelled (user switched to SD card / another service).
+		// Walk forward up to YTM_PREFETCH_MAX_TRIES tracks if a track fails to download
+		// so buffering keeps going in the background while the current song plays.
 		if (target.id[0] && ytmcache_ready() && ytm_configured() && ytm_valid_id(target.id)) {
-			char existing[512];
-			if (!ytmcache_has(target.id, ytm_expected_ext(q), existing, sizeof(existing))) {
-				ytmcache_download_full(&target, q);
+			for (int attempt = 0; attempt < YTM_PREFETCH_MAX_TRIES; attempt++) {
+				pthread_mutex_lock(&prefetch_lock);
+				bool stale = (prefetch_gen != my_gen);
+				pthread_mutex_unlock(&prefetch_lock);
+				if (stale) {
+					break;
+				}
+				char existing[512];
+				if (ytmcache_has(target.id, ytm_expected_ext(q), existing, sizeof(existing))) {
+					break;
+				}
+				if (ytmcache_download_full(&target, q)) {
+					break;
+				}
+				// Advance to the next queued track and keep trying while playing.
+				bool found_next = false;
+				pthread_mutex_lock(&queue_lock);
+				int next_i = cur_idx + 1;
+				if (next_i >= 0 && next_i < queue_track_count) {
+					target = queue_tracks[next_i];
+					cur_idx = next_i;
+					found_next = ytm_valid_id(target.id);
+				}
+				pthread_mutex_unlock(&queue_lock);
+				if (!found_next) {
+					break;
+				}
 			}
 		}
 
@@ -318,10 +350,11 @@ static void *prefetch_thread(void *arg) {
 
 static void schedule_next_prefetch(int played_idx) {
 	ytm_track_t next_t;
+	int next_idx = played_idx + 1;
 	bool found = false;
 	pthread_mutex_lock(&queue_lock);
-	if (played_idx + 1 >= 0 && played_idx + 1 < queue_track_count) {
-		next_t = queue_tracks[played_idx + 1];
+	if (next_idx >= 0 && next_idx < queue_track_count) {
+		next_t = queue_tracks[next_idx];
 		found = true;
 	}
 	pthread_mutex_unlock(&queue_lock);
@@ -332,6 +365,7 @@ static void schedule_next_prefetch(int played_idx) {
 	pthread_mutex_lock(&prefetch_lock);
 	prefetch_gen++;
 	prefetch_target = next_t;
+	prefetch_start_idx = next_idx;
 	prefetch_quality = ytm_get_quality();
 	bool need_spawn = !prefetch_active;
 	if (need_spawn) {
@@ -376,6 +410,11 @@ static void radio_append_ui(void *arg) {
 	const char *ext = ytm_expected_ext(q);
 	int added = 0;
 
+	int first_new_idx = -1;
+	ytm_track_t first_new_track;
+	bool auto_play_new = false;
+	memset(&first_new_track, 0, sizeof(first_new_track));
+
 	pthread_mutex_lock(&queue_lock);
 	if (radio_mode) {
 		for (int i = 0; i < b->count; i++) {
@@ -399,16 +438,37 @@ static void radio_append_ui(void *arg) {
 					memmove(&queue_tracks[0], &queue_tracks[1], (YTM_MAX_TRACKS - 1) * sizeof(ytm_track_t));
 					queue_track_count = YTM_MAX_TRACKS - 1;
 				}
+				if (first_new_idx < 0) {
+					first_new_idx = queue_track_count;
+					first_new_track = b->items[i];
+				}
 				queue_tracks[queue_track_count++] = b->items[i];
 				added++;
 			}
 		}
 	}
+	if (radio_play_when_ready && added > 0 && first_new_idx >= 0) {
+		auto_play_new = true;
+	}
+	radio_play_when_ready = false;
 	radio_extending = false;
 	pthread_mutex_unlock(&queue_lock);
 
 	if (added > 0) {
 		device_state_queue_changed();
+		if (auto_play_new) {
+			pthread_mutex_lock(&job_lock);
+			bool busy = job_busy;
+			if (!busy) {
+				job_is_prepare = true;
+			}
+			pthread_mutex_unlock(&job_lock);
+			if (!busy && !start_job(YTM_JOB_PLAY, first_new_track.id, first_new_idx, false, &first_new_track)) {
+				pthread_mutex_lock(&job_lock);
+				job_is_prepare = false;
+				pthread_mutex_unlock(&job_lock);
+			}
+		}
 	}
 	free(b);
 	ui_trim_heap();
@@ -428,6 +488,7 @@ static void *radio_extend_thread(void *arg) {
 	if (!ytm_valid_id(seed) || !ytm_configured()) {
 		pthread_mutex_lock(&queue_lock);
 		radio_extending = false;
+		radio_play_when_ready = false;
 		pthread_mutex_unlock(&queue_lock);
 		return NULL;
 	}
@@ -436,12 +497,19 @@ static void *radio_extend_thread(void *arg) {
 	if (!b) {
 		pthread_mutex_lock(&queue_lock);
 		radio_extending = false;
+		radio_play_when_ready = false;
 		pthread_mutex_unlock(&queue_lock);
 		return NULL;
 	}
 
 	int n = 0;
 	bool ok = ytm_get_radio_filtered(seed, YTM_RADIO_EXTEND_BATCH, excl, b->items, YTM_RADIO_EXTEND_BATCH, &n);
+	// If exclusion list drained the radio response, retry once without exclude
+	// so Radio refreshes seamlessly instead of stopping at the end.
+	if (!ok || n <= 0) {
+		n = 0;
+		ok = ytm_get_radio_filtered(seed, YTM_RADIO_EXTEND_BATCH, NULL, b->items, YTM_RADIO_EXTEND_BATCH, &n);
+	}
 	if (ok && n > 0) {
 		b->count = n;
 		gui_post(radio_append_ui, b);
@@ -449,6 +517,7 @@ static void *radio_extend_thread(void *arg) {
 		free(b);
 		pthread_mutex_lock(&queue_lock);
 		radio_extending = false;
+		radio_play_when_ready = false;
 		pthread_mutex_unlock(&queue_lock);
 	}
 	ui_trim_heap();
@@ -570,6 +639,7 @@ static void track_play_cb(lv_event_t *e) {
 	}
 	// Show spinner BEFORE spawning worker_thread so a fast failure can never
 	// race past toast_busy_end() and leave "Buffering..." stuck on screen.
+	prepare_skip_streak = 0;
 	toast_busy_dismissable("Buffering...");
 	if (!start_job(YTM_JOB_PLAY, cur_tracks[idx].id, idx, false, &cur_tracks[idx])) {
 		toast_busy_end();
@@ -928,10 +998,60 @@ static void job_done_ui(void *arg) {
 		free(theap);
 		free(pheap);
 		if (!ok || !play_path[0]) {
+			bool is_radio = false;
+			bool has_next = false;
+			int next_idx = idx + 1;
+			ytm_track_t next_snap;
+			memset(&next_snap, 0, sizeof(next_snap));
+
+			pthread_mutex_lock(&queue_lock);
+			is_radio = radio_mode;
+			if (from_prep) {
+				if (next_idx >= 0 && next_idx < queue_track_count) {
+					next_snap = queue_tracks[next_idx];
+					has_next = true;
+				}
+			} else if (!list_is_offline) {
+				if (next_idx >= 0 && next_idx < cur_track_count) {
+					next_snap = cur_tracks[next_idx];
+					has_next = true;
+				}
+			}
+			pthread_mutex_unlock(&queue_lock);
+
+			if (!list_is_offline && prepare_skip_streak < YTM_MAX_AUTO_SKIP) {
+				if (has_next) {
+					prepare_skip_streak++;
+					toast_plain("Track unavailable, skipping...");
+					pthread_mutex_lock(&job_lock);
+					job_is_prepare = from_prep;
+					pthread_mutex_unlock(&job_lock);
+					if (!start_job(YTM_JOB_PLAY, next_snap.id, next_idx, false, &next_snap)) {
+						pthread_mutex_lock(&job_lock);
+						job_is_prepare = false;
+						pthread_mutex_unlock(&job_lock);
+						toast_error(err[0] ? err : "Playback failed");
+					}
+					ui_trim_heap();
+					return;
+				}
+				if (is_radio) {
+					// Reached the end of the radio queue while skipping failed tracks -> refresh radio!
+					pthread_mutex_lock(&queue_lock);
+					radio_play_when_ready = true;
+					pthread_mutex_unlock(&queue_lock);
+					toast_plain("Refreshing radio...");
+					maybe_extend_radio(idx);
+					ui_trim_heap();
+					return;
+				}
+			}
+			prepare_skip_streak = 0;
 			toast_error(err[0] ? err : "Playback failed");
 			ui_trim_heap();
 			return;
 		}
+		prepare_skip_streak = 0;
 		if (from_prep) {
 			device_state_play_queue_index(idx);
 			player_refresh_now_playing();
@@ -1204,6 +1324,7 @@ static void cancel_ytm_background(void) {
 	pthread_mutex_unlock(&prefetch_lock);
 	pthread_mutex_lock(&queue_lock);
 	radio_mode = false;
+	radio_play_when_ready = false;
 	pthread_mutex_unlock(&queue_lock);
 	ytmcache_abandon_all();
 }
@@ -1231,6 +1352,22 @@ bool ytmpage_prepare_track(const char *path) {
 	}
 	struct stat st;
 	if (stat(path, &st) == 0 && st.st_size > 0) {
+		char c_vid[YTM_ID_MAX];
+		if (ytmcache_id_from_path(path, c_vid, sizeof(c_vid))) {
+			int c_idx = -1;
+			pthread_mutex_lock(&queue_lock);
+			for (int i = 0; i < queue_track_count; i++) {
+				if (strcmp(queue_tracks[i].id, c_vid) == 0) {
+					c_idx = i;
+					break;
+				}
+			}
+			pthread_mutex_unlock(&queue_lock);
+			if (c_idx >= 0) {
+				schedule_next_prefetch(c_idx);
+				maybe_extend_radio(c_idx);
+			}
+		}
 		return true;
 	}
 
@@ -1307,6 +1444,7 @@ static void open_offline_cb(lv_event_t *e) {
 	(void)e;
 	pthread_mutex_lock(&queue_lock);
 	radio_mode = false;
+	radio_play_when_ready = false;
 	pthread_mutex_unlock(&queue_lock);
 	cur_track_count = ytmcache_list_offline(cur_tracks, YTM_MAX_TRACKS);
 	render_tracks_list("Offline Cache", true);

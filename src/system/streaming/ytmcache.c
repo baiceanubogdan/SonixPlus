@@ -170,12 +170,39 @@ bool ytmcache_find(const char *video_id, char *out, size_t size) {
 	return false;
 }
 
+static bool has_dotdot_segment(const char *p) {
+	const char *s = p;
+	while (*s) {
+		while (*s == '/') s++;
+		if (!*s) break;
+		const char *start = s;
+		while (*s && *s != '/') s++;
+		size_t len = (size_t)(s - start);
+		if ((len == 2 && start[0] == '.' && start[1] == '.') || (len == 1 && start[0] == '.')) {
+			return true;
+		}
+	}
+	return false;
+}
+
 bool ytmcache_owns(const char *path) {
 	if (!path || !cache_dir[0]) {
 		return false;
 	}
-	size_t n = strlen(cache_dir);
-	return strncmp(path, cache_dir, n) == 0 && path[n] == '/';
+	if (has_dotdot_segment(path)) {
+		return false;
+	}
+	char root_real[PATH_MAX];
+	const char *root = realpath(cache_dir, root_real) ? root_real : cache_dir;
+	size_t n = strlen(root);
+	if (n == 0) {
+		return false;
+	}
+	char path_real[PATH_MAX];
+	if (realpath(path, path_real)) {
+		return strncmp(path_real, root, n) == 0 && path_real[n] == '/' && strchr(path_real + n + 1, '/') == NULL;
+	}
+	return strncmp(path, root, n) == 0 && path[n] == '/' && strchr(path + n + 1, '/') == NULL;
 }
 
 bool ytmcache_id_from_path(const char *path, char *out, size_t size) {
@@ -569,7 +596,9 @@ static void *dl_worker(void *arg) {
 
 	// Copy sidecar fields before clearing dl_running & releasing streamturn so
 	// cover art fetch NEVER stalls playback start or the next skip!
+	pthread_mutex_lock(&dl_lock);
 	bool fetch_thumb = (ok && total > 0 && job->thumb_url[0] && !dl_abandon);
+	pthread_mutex_unlock(&dl_lock);
 	char side_vid[YTM_ID_MAX];
 	char side_ext[8];
 	char side_title[YTM_TITLE_MAX];
@@ -656,7 +685,7 @@ static bool start_job(const ytm_track_t *track, int quality, bool wait_full, boo
 		if (active_stream_ptr) {
 			http_stream_wake(active_stream_ptr);
 		}
-		dl_wait_idle_locked(2500);
+		dl_wait_idle_locked(5000);
 		if (dl_running) {
 			pthread_mutex_unlock(&dl_lock);
 			free(job);
